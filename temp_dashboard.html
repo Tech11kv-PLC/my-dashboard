@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Real-Time Temperature Monitor</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --canvas-width: 4in;  /* Graph width */
+      --canvas-height: 3in; /* Graph height */
+    }
+    body {
+      margin:0;
+      font-family: 'Segoe UI', sans-serif;
+      color:#fff;
+      background: radial-gradient(circle at top left, #1a2a6c, #b21f1f, #fdbb2d);
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      padding:20px;
+    }
+    h2 { margin:10px 0; }
+    .container { display:flex; gap:20px; flex-wrap:wrap; }
+    .left {
+      flex:0 0 300px;
+      display:flex;
+      flex-direction:column;
+      gap:12px;
+    }
+    .card {
+      background: rgba(255,255,255,0.1);
+      border-radius:12px;
+      padding:12px;
+      text-align:center;
+    }
+    .value { font-size:2.5rem; font-weight:bold; }
+    .btns { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:8px; }
+    button { padding:6px 10px; border:none; border-radius:6px; cursor:pointer; }
+    .primary { background:#ff9800; color:#000; }
+    .danger { background:#e53935; color:#fff; }
+    .neutral { background:#607d8b; color:#fff; }
+    .chart-card {
+      background: rgba(0, 0, 0, 0.2);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+    }
+    canvas {
+      width: var(--canvas-width) !important;
+      height: var(--canvas-height) !important;
+      display:block;
+    }
+    table { width:100%; border-collapse: collapse; font-size:0.9rem; }
+    th, td { padding:5px 8px; border-bottom:1px solid rgba(255,255,255,0.1); text-align:left; }
+    thead { background:rgba(255,255,255,0.08); }
+    tbody { max-height:200px; overflow-y:auto; display:block; }
+    thead, tbody tr { display:table; width:100%; table-layout:fixed; }
+  </style>
+</head>
+<body>
+  <h2>🌡 Real-Time Temperature Monitor</h2>
+  <div class="container">
+    <div class="left">
+      <div class="card">
+        <div>Current Temperature</div>
+        <div id="tempVal" class="value">-- °C</div>
+        <div class="btns">
+          <button class="primary" onclick="downloadCSV()">⬇ Download CSV</button>
+          <button class="neutral" onclick="clearGraph()">Clear Graph</button>
+          <button class="danger" onclick="clearTable()">Clear Table</button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-weight:600;">📋 Data Table</div>
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Temp (°C)</th></tr>
+          </thead>
+          <tbody id="dataBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <canvas id="tempChart"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const apiURL = "http://127.0.0.1:39320/iotgateway/read?ids=S.D.Temperature";
+    const ctx = document.getElementById('tempChart').getContext('2d');
+    const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+    gradient.addColorStop(0, 'rgba(255, 215, 0, 0.8)');
+    gradient.addColorStop(1, 'rgba(255, 87, 34, 0.08)');
+
+    const tempChart = new Chart(ctx, {
+      type: 'line',
+      data: { labels: [], datasets: [{ label: 'Temperature (°C)', data: [], borderColor: '#ffd700', backgroundColor: gradient, fill: true, tension: 0.3 }] },
+      options: {
+        responsive: false,
+        plugins: { legend: { labels: { color:"#fff" } } },
+        scales: {
+          x: { ticks:{color:"#fff"}, grid:{color:"rgba(255,255,255,0.1)"} },
+          y: { ticks:{color:"#fff"}, grid:{color:"rgba(255,255,255,0.1)"} }
+        }
+      }
+    });
+
+    const tempValEl = document.getElementById('tempVal');
+    const dataBody = document.getElementById('dataBody');
+    const dataStore = [];
+    let lastValue = null; // previous value check
+
+    function fetchTemperature() {
+      fetch(apiURL)
+        .then(res => res.json())
+        .then(data => {
+          if (data?.readResults?.length > 0) {
+            const temp = data.readResults[0].v;
+            if (typeof temp === "number" && !isNaN(temp)) {
+              tempValEl.textContent = temp + " °C";
+
+              // Update only if value changed
+              if (lastValue !== temp) {
+                const timeStr = new Date().toLocaleTimeString();
+                lastValue = temp;
+
+                tempChart.data.labels.push(timeStr);
+                tempChart.data.datasets[0].data.push(temp);
+                if (tempChart.data.labels.length > 50) {
+                  tempChart.data.labels.shift();
+                  tempChart.data.datasets[0].data.shift();
+                }
+                tempChart.update();
+
+                dataStore.push({time:timeStr,value:temp});
+                appendRow(timeStr,temp);
+              }
+            }
+          }
+        })
+        .catch(err => console.error("Fetch error:", err));
+    }
+
+    function appendRow(time, value) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${time}</td><td>${value}</td>`;
+      dataBody.appendChild(tr);
+      if (dataBody.rows.length > 50) dataBody.deleteRow(0);
+    }
+
+    function clearGraph() {
+      tempChart.data.labels = [];
+      tempChart.data.datasets[0].data = [];
+      tempChart.update();
+    }
+
+    function clearTable() { dataBody.innerHTML = ""; }
+
+    function downloadCSV() {
+      if (dataStore.length === 0) return alert("No data!");
+      let csv = "Time,Temperature(°C)\n" + dataStore.map(r => `${r.time},${r.value}`).join("\n");
+      const blob = new Blob([csv], {type:"text/csv"});
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = "temperature_log.csv";
+      link.click();
+    }
+
+    setInterval(fetchTemperature, 1000);
+  </script>
+</body>
+</html>
